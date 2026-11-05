@@ -20,6 +20,7 @@ Record each externally perceptible breaking change immediately in an [upgrade gu
 
 ```
 vendor/      Vendored Cordis (vendor/README.md)
+companion/   Independent Electron remote client (companion/CLAUDE.md)
 packages/    @deepseek-ai/dsh-<pkg> workspaces at packages/<group>/<pkg>/ (authoritative group map: packages/README.md)
 apps/        Shipped CLI, Web frontend, and Electron Desktop apps
 python/      Python SDK/runtime (python/README.md)
