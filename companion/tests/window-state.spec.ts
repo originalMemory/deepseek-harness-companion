@@ -122,7 +122,7 @@ it('keeps the settings window layout separate from the remote window layout', ()
   const { directory, window, file } = fixture()
   const remote = { ...native.bounds }
   writeFileSync(file, JSON.stringify(remote))
-  const settingsFile = 'wallpaper-window-state.json'
+  const settingsFile = 'settings-window-state.json'
   rememberWindowBounds(window, directory, messages, settingsFile)
   native.bounds = { x: 420, y: 120, width: 660, height: 750 }
   window.emit('close')
@@ -132,7 +132,7 @@ it('keeps the settings window layout separate from the remote window layout', ()
 
 it('saves the last observed layout when the native window has already been destroyed', () => {
   const { directory, window } = fixture()
-  const settingsFile = 'wallpaper-window-state.json'
+  const settingsFile = 'settings-window-state.json'
   rememberWindowBounds(window, directory, messages, settingsFile)
   native.bounds = { x: 420, y: 120, width: 660, height: 750 }
   window.emit('move')

@@ -33,6 +33,20 @@ vi.mock('electron', () => ({
 }))
 afterEach(() => { ipcMain.removeAllListeners(); native.handlers.clear() })
 
+it.each(['meta', 'control'] as const)('opens unified settings on %s+comma and removes the keyboard listener on close', modifier => {
+  const window = new BrowserWindow(), settings = vi.fn()
+  installWindowChrome(window, 'https://nas.example.com', companionMessages('en'), vi.fn(), settings)
+  const event = { preventDefault: vi.fn() }
+  window.webContents.emit('before-input-event', event, { type: 'keyDown', key: ',', [modifier]: true })
+  expect(settings).toHaveBeenCalledOnce()
+  expect(event.preventDefault).toHaveBeenCalledOnce()
+  window.webContents.emit('before-input-event', event, { type: 'keyDown', key: ',', [modifier]: true, isAutoRepeat: true })
+  window.webContents.emit('before-input-event', event, { type: 'keyDown', key: ',', [modifier]: true, alt: true })
+  expect(settings).toHaveBeenCalledOnce()
+  window.emit('closed')
+  expect(window.webContents.listenerCount('before-input-event')).toBe(0)
+})
+
 it('uses the official native caption geometry and rejects unowned frames before opening menus', async () => {
   vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
   try {
@@ -46,7 +60,7 @@ it('uses the official native caption geometry and rejects unowned frames before 
     expect(nativeEvent.preventDefault).toHaveBeenCalledOnce()
     expect(window.webContents.listenerCount('context-menu')).toBe(0)
     await new Promise<void>(resolve => { setImmediate(resolve) })
-    expect(native.items.slice(0, 2).map(item => item.label)).toEqual(['Change server…', '背景轮播…'])
+    expect(native.items.slice(0, 2).map(item => item.label)).toEqual(['Change server…', 'Settings…'])
     ;(native.items[1]!.click as () => void)()
     expect(wallpaper).toHaveBeenCalledOnce()
     const handler = native.handlers.get('dsh-desktop:windows-menu')!

@@ -1,5 +1,8 @@
 /** Remote-client copy follows the OS language, with English as fallback. */
 const en = {
+  settings: 'Settings…',
+  shellSettingsReadFailed: 'Companion could not read shell-settings.json. Check the application data file before reopening Companion.',
+  speechFailed: 'Reply read-aloud failed. Check the server read-aloud plugin, DeepSeek sign-in, and balance. The reply notification is unchanged.',
   shortcutUnavailable: 'Ctrl+Shift+E is unavailable. Check whether another app is using it; you can still open Companion from the tray.',
   undo: 'Undo', redo: 'Redo', cut: 'Cut', copy: 'Copy', paste: 'Paste', delete: 'Delete', selectAll: 'Select All',
   openApplication: 'Open DeepSeek Harness Companion',
@@ -30,11 +33,6 @@ const en = {
   windowStateReadFailed: 'The saved window layout could not be read. The default layout will be used. Check window-state.json in the application data folder.',
   windowStateWriteFailed: 'The window layout could not be saved and may not be restored next time. Check access to the application data folder.',
   settingsFailed: 'The server address could not be read or saved. You may need to enter it again next time.',
-  showPet: 'Show desktop pet',
-  resetPetPosition: 'Reset desktop pet position',
-  petSmaller: 'Smaller character',
-  petLarger: 'Larger character',
-  petResetScale: 'Reset character size',
   petUnavailable: 'The desktop pet is unavailable. The chat avatar has been restored. Check server login, the Companion plugin and avatar settings, then turn the desktop pet off and on to retry. Desktop mode keeps unread replies without system notifications.',
   petSettingsReadFailed: 'Desktop pet settings could not be read. The pet is off; check pet-settings.json in the application data folder, then enable it again.',
   petSettingsWriteFailed: 'Desktop pet settings could not be saved. The previous choice remains active. Check access to the application data folder and retry.',
@@ -46,6 +44,9 @@ const en = {
 export type CompanionMessages = typeof en
 
 const zh: CompanionMessages = {
+  settings: '设置…',
+  shellSettingsReadFailed: '无法读取 shell-settings.json，请检查应用配置文件后重新打开 Companion。',
+  speechFailed: '回复朗读失败，请检查服务器朗读插件、DeepSeek 登录和余额；回复通知不受影响。',
   shortcutUnavailable: '无法注册 Ctrl+Shift+E，请检查是否被其他应用占用；仍可通过托盘打开 Companion。',
   undo: '撤销', redo: '重做', cut: '剪切', copy: '复制', paste: '粘贴', delete: '删除', selectAll: '全选',
   openApplication: '打开 DeepSeek Harness Companion',
@@ -76,11 +77,6 @@ const zh: CompanionMessages = {
   windowStateReadFailed: '无法读取窗口位置和尺寸，将使用默认布局。请检查应用配置目录中的 window-state.json。',
   windowStateWriteFailed: '无法保存窗口位置和尺寸，下次启动可能无法恢复。请检查应用配置目录的权限。',
   settingsFailed: '无法读取或保存服务器地址，下次启动时可能需要重新输入。',
-  showPet: '显示桌宠',
-  resetPetPosition: '重置桌宠位置',
-  petSmaller: '缩小人物',
-  petLarger: '放大人物',
-  petResetScale: '重置人物大小',
   petUnavailable: '桌宠不可用，已恢复聊天页形象。请检查服务器登录、伴侣插件和形象设置，再关闭并开启桌宠重试。桌宠模式保留未读回复，不发送系统通知。',
   petSettingsReadFailed: '无法读取桌宠设置，桌宠已关闭。请检查应用配置目录中的 pet-settings.json，再重新开启。',
   petSettingsWriteFailed: '无法保存桌宠设置，保留之前的选择。请检查应用配置目录权限后重试。',

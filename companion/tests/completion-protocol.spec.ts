@@ -43,6 +43,19 @@ it('reports background control-stream transitions without claiming they succeede
   expect(s.notify).toHaveBeenCalledExactlyOnceWith({ sessionId: 'background', turn: 2, outcome: 'ended', preview: '' })
 })
 
+it('keeps the final full reply ID separate from the truncated preview and clears it before another turn', () => {
+  const s = setup()
+  s.event('turn/start', { turn: 1 })
+  s.event('assistant/message', { turn: 1, message: { id: 'earlier', content: [{ type: 'text', text: 'Working' }] } })
+  s.event('assistant/message', { turn: 1, message: { id: 'full-final-reply', content: [{ type: 'text', text: '完整正文'.repeat(300) }] } })
+  s.event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  expect(s.notify.mock.calls[0]![0]).toMatchObject({ messageId: 'full-final-reply', outcome: 'completed' })
+  expect(Buffer.byteLength(s.notify.mock.calls[0]![0].preview)).toBeLessThanOrEqual(240)
+  s.event('turn/start', { turn: 2 })
+  s.event('turn/end', { turn: 2, reason: { kind: 'completed' } })
+  expect(s.notify.mock.calls[1]![0]).not.toHaveProperty('messageId')
+})
+
 it('uses the neutral end only if the detailed follow stream fails after control reported the end', () => {
   const s = setup()
   s.projection('session-1', 1, 3)

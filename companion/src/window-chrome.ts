@@ -36,12 +36,10 @@ export const captionPreload = fileURLToPath(new URL('./preload.cjs', import.meta
  * @param origin - Only selected-origin main-frame messages are accepted.
  * @param messages - Companion recovery and quit labels.
  * @param change - Replace the current server window.
- * @param wallpaper - Open local wallpaper settings.
- * @param extraItems - Optional native application actions; omission adds no actions.
+ * @param settings - Open unified local settings; omission hides the settings action.
  * @param avatarHost - Current avatar owner; omission leaves the avatar in the GUI.
- * @returns Rebuilds the application menu after action state changes.
  */
-export function installWindowChrome(window: BrowserWindow, origin: string, messages: CompanionMessages, change: () => void, wallpaper?: () => void, extraItems: () => MenuItemConstructorOptions[] = () => [], avatarHost: () => 'web' | 'desktop' = () => 'web'): () => void {
+export function installWindowChrome(window: BrowserWindow, origin: string, messages: CompanionMessages, change: () => void, settings?: () => void, avatarHost: () => 'web' | 'desktop' = () => 'web'): void {
   const trusted = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
     !window.isDestroyed() && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame
     && event.senderFrame !== null && new URL(event.senderFrame.url).origin === origin
@@ -52,19 +50,24 @@ export function installWindowChrome(window: BrowserWindow, origin: string, messa
   const applicationItems = (): MenuItemConstructorOptions[] => [
     ...(process.platform === 'darwin' ? [{ role: 'about' as const }, { type: 'separator' as const }] : []),
     { label: messages.change, click: change },
-    ...(wallpaper === undefined ? [] : [{ label: '背景轮播…', click: wallpaper }]),
-    ...extraItems(),
+    ...(settings === undefined ? [] : [{ label: messages.settings, accelerator: 'CmdOrCtrl+,', click: settings }]),
     { type: 'separator' },
     ...(process.platform === 'darwin' ? [{ role: 'hide' as const }, { role: 'hideOthers' as const }, { role: 'unhide' as const }, { type: 'separator' as const }] : []),
     { label: messages.quit, role: 'quit' },
   ]
-  const refresh = (): void => { Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'win32' ? [
+  Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'win32' ? [
     { role: 'toggleDevTools', visible: false }, { role: 'toggleDevTools', visible: false, accelerator: 'F12' },
   ] : [
     { label: COMPANION_NAME, submenu: applicationItems() },
     { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
-  ])) }
-  refresh()
+  ]))
+  const settingsShortcut = (event: Electron.Event, input: Electron.Input): void => {
+    if (settings === undefined || input.type !== 'keyDown' || input.isAutoRepeat || input.alt || input.shift
+      || input.key !== ',' || (!input.meta && !input.control)) return
+    event.preventDefault()
+    settings()
+  }
+  window.webContents.on('before-input-event', settingsShortcut)
   window.on('system-context-menu', (event) => {
     event.preventDefault()
     // Let Electron finish handling the native context-menu event before opening its replacement.
@@ -120,12 +123,12 @@ export function installWindowChrome(window: BrowserWindow, origin: string, messa
     window.on('show', backdrop)
   }
   window.once('closed', () => {
+    window.webContents.off('before-input-event', settingsShortcut)
     ipcMain.removeListener(contextMenuChannel, contextMenu)
     ipcMain.removeListener('companion:avatar-host', initialHost)
     if (process.platform === 'win32') { ipcMain.removeListener(appearanceChannel, appearance); ipcMain.removeHandler(menuChannel) }
     Menu.setApplicationMenu(null)
   })
-  return refresh
 }
 
 /**

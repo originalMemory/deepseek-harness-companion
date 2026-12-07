@@ -1,13 +1,16 @@
 /** Remote-only address entry and sandboxed Web windows; no Harness Host is imported. */
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BrowserWindow, dialog, session, shell, type Rectangle } from 'electron'
+import { app, BrowserWindow, dialog, session, shell, type Rectangle } from 'electron'
 import { installWallpaper } from './wallpaper.ts'
 import { COMPANION_NAME } from './identity.ts'
 import type { CompanionMessages } from './locale.ts'
 import { CompletionNotifications } from './completion-notifications.ts'
 import type { CompanionTray } from './tray.ts'
 import { captionPreload, hideCompanionWindow, installWindowChrome, remoteWindowChrome } from './window-chrome.ts'
+import { BackgroundSpeech } from './background-speech.ts'
+import { ShellPreferenceStore } from './shell-preferences.ts'
+import { openSettingsWindow } from './settings-window.ts'
 import { DesktopPet } from './desktop-pet.ts'
 
 const SELECT = 'https://dsh-companion.invalid/connect'
@@ -122,7 +125,7 @@ export async function promptRemoteAddress(
  */
 export function openRemoteWindow(
   url: string, messages: CompanionMessages, ownWindow: (window: BrowserWindow) => void,
-  tray?: Pick<CompanionTray, 'available' | 'setRunning' | 'setFocused' | 'markUnread'> & Partial<Pick<CompanionTray, 'setPetItems'>>, bounds?: Rectangle,
+  tray?: Pick<CompanionTray, 'available' | 'setRunning' | 'setFocused' | 'markUnread'> & Partial<Pick<CompanionTray, 'setSettingsAction'>>, bounds?: Rectangle,
   userData?: string,
 ): Promise<'change' | 'quit'> {
   const origin = new URL(url).origin
@@ -131,7 +134,7 @@ export function openRemoteWindow(
     width: 1280, height: 820, ...bounds, minWidth: 520, minHeight: 600, title: COMPANION_NAME,
     ...remoteWindowChrome(),
     webPreferences: { preload: captionPreload, session: storage, additionalArguments: ['--companion-avatar-host'],
-      nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
+      nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false },
   })
   const selectedOrigin = (value: string): boolean => {
     try { return new URL(value).origin === origin } catch (_error) { return false /* Provisional frames may have no URL. */ }
@@ -157,25 +160,49 @@ export function openRemoteWindow(
     window.on('close', (event) => {
       if (!forceClose && tray?.available) { event.preventDefault(); hideCompanionWindow(window) }
     })
+    let preferences: ShellPreferenceStore | undefined
+    try { preferences = userData === undefined ? undefined : new ShellPreferenceStore(userData) } catch (error) {
+      console.warn('Companion preferences could not be loaded', error)
+      dialog.showErrorBox(COMPANION_NAME, messages.shellSettingsReadFailed)
+      window.destroy(); resolve('quit'); return
+    }
     const pet = userData === undefined ? undefined : new DesktopPet(window, origin, userData, messages)
+    const store = preferences
+    const speech = store === undefined ? undefined : new BackgroundSpeech(window, origin, () => store.snapshot(), messages)
+    const wallpaper = installWallpaper(window, origin)
+    let settingsWindow: BrowserWindow | undefined
+    const openSettings = (): void => {
+      if (settingsWindow !== undefined && !settingsWindow.isDestroyed()) { settingsWindow.show(); settingsWindow.focus(); return }
+      void wallpaper.ready.then(() => {
+        if (window.isDestroyed() || store === undefined) return
+        if (settingsWindow !== undefined && !settingsWindow.isDestroyed()) { settingsWindow.show(); settingsWindow.focus(); return }
+        settingsWindow = openSettingsWindow(window, {
+          snapshot: () => ({ server: origin, version: app.getVersion(), preferences: store.snapshot(), wallpaper: wallpaper.snapshot(),
+            pet: pet === undefined ? { enabled: false, scale: 1 } : pet.snapshot() }),
+          preferences: value => { store.save(value); if (!value.readAloud) speech?.stop() },
+          wallpaper: (value, next) => wallpaper.update(value, next),
+          pet: (enabled, scale) => pet?.configure(enabled, scale) ?? false,
+          resetPetPosition: () => { pet?.resetPosition() }, stopReading: () => { speech?.stop() }, changeServer: change,
+        }, messages)
+        settingsWindow.once('closed', () => { settingsWindow = undefined })
+      }).catch((error: unknown) => { console.warn('Companion settings unavailable', error); dialog.showErrorBox(COMPANION_NAME, messages.settingsFailed) })
+    }
     const notifications = new CompletionNotifications(window, origin, messages, count => {
       tray?.setRunning(count)
       if (count !== undefined) pet?.connected()
-    }, () => { tray?.markUnread() }, (body, sessionId) => pet?.present(body, sessionId) ?? false)
+    }, () => { tray?.markUnread() }, (body, sessionId) => pet?.present(body, sessionId) ?? false, notice => { speech?.read(notice) })
     window.once('closed', () => {
       notifications.dispose()
+      speech?.dispose()
       pet?.dispose()
-      tray?.setPetItems?.([])
+      tray?.setSettingsAction?.()
       tray?.setFocused(false)
       storage.flushStorageData()
       resolve(outcome)
     })
-    const refreshChrome = installWindowChrome(window, origin, messages, change, installWallpaper(window, origin),
-      () => pet?.menuItems() ?? [], () => pet?.avatarHost ?? 'web')
-    if (pet !== undefined) {
-      pet.changed = () => { refreshChrome(); tray?.setPetItems?.(pet.menuItems().slice(0, 1)) }
-      pet.changed()
-    }
+    installWindowChrome(window, origin, messages, change, openSettings, () => pet?.avatarHost ?? 'web')
+    tray?.setSettingsAction?.(openSettings)
+
     const failed = async (reason: 'network' | 'authentication' | 'trust' = 'network'): Promise<void> => {
       if (reporting || forceClose || window.isDestroyed()) return
       reporting = true

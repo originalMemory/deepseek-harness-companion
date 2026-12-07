@@ -1,5 +1,6 @@
 /** Isolated caption UI; exposes no Node or Harness Host API to remote documents. */
 import { ipcRenderer } from 'electron'
+import { installBackgroundReader } from './speech.ts'
 import { installWallpaperPresentation } from './wallpaper.ts'
 import { syncWindowFullscreen } from '../../apps/desktop/src/preload-platform.ts'
 import { syncWindowsAppearance } from '../../apps/desktop/src/preload-windows.ts'
@@ -32,6 +33,9 @@ if (process.isMainFrame && ['http:', 'https:'].includes(location.protocol)) {
     ipcRenderer.removeListener('companion:avatar-host-changed', hostChanged)
   }, { once: true })
   installWallpaperPresentation()
+  const startSpeech = (): void => { installBackgroundReader() }
+  if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', startSpeech, { once: true })
+  else startSpeech()
   // data-platform opts into the official native keyboard bridge, which this remote client does not expose.
   const mark = (): void => {
     document.documentElement.dataset.companionPlatform = process.platform

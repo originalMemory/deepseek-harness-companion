@@ -1,19 +1,25 @@
-/** Window-owned local wallpaper rotation and local settings dialog; no renderer filesystem API. */
+/** Window-owned local wallpaper rotation; no renderer filesystem API. */
 import { readFile, writeFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
-import { openWallpaperDialog } from './wallpaper-dialog.ts'
 import { COMPANION_NAME } from './identity.ts'
 import { wallpaperDefaults, readWallpaperSettings, type WallpaperSettings } from './wallpaper-settings.ts'
 import { nextWallpaper, scanWallpapers, wallpaperData } from './wallpaper-files.ts'
+
+/** Wallpaper preferences and updates, owned by the remote window. */
+export interface WallpaperController {
+  snapshot(): WallpaperSettings
+  update(value: WallpaperSettings, next: boolean): Promise<boolean>
+  readonly ready: Promise<boolean>
+}
 
 /** Install local wallpaper rotation until the remote window closes.
  * Failed automatic attempts retain the visible background and continue after the configured interval.
  * @param window - Owning remote window.
  * @param origin - Only this remote origin receives presentation updates.
- * @returns Action opening the local wallpaper settings dialog.
+ * @returns Rotation controller for the unified local settings page.
  */
-export function installWallpaper(window: BrowserWindow, origin: string): () => void {
+export function installWallpaper(window: BrowserWindow, origin: string): WallpaperController {
   const contents = window.webContents
   const path = join(app.getPath('userData'), 'wallpaper.json')
   let config = { ...wallpaperDefaults }
@@ -24,7 +30,6 @@ export function installWallpaper(window: BrowserWindow, origin: string): () => v
   let timer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   let pending = Promise.resolve()
-  let settingsWindow: BrowserWindow | undefined
   let checkId = 0
   let checking: { id: number; finish: (success: boolean) => void } | undefined
   const trusted = (event: Electron.IpcMainEvent): boolean => !disposed && event.sender === contents
@@ -111,7 +116,7 @@ export function installWallpaper(window: BrowserWindow, origin: string): () => v
     send()
     schedule()
   })
-  run(async () => {
+  const readySettings = run(async () => {
     let raw: string
     try { raw = await readFile(path, 'utf8') } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
@@ -137,18 +142,11 @@ export function installWallpaper(window: BrowserWindow, origin: string): () => v
     disposed = true
     checking?.finish(false)
     ipcMain.removeListener('companion:wallpaper-checked', checked)
-    if (settingsWindow !== undefined && !settingsWindow.isDestroyed()) settingsWindow.destroy()
     clearTimeout(timer)
     ipcMain.removeListener('companion:wallpaper-ready', ready)
     ipcMain.removeListener('companion:wallpaper-failed', decodingFailed)
     presentation = null
     images = []
   })
-  return () => {
-    void run(async () => {
-      if (settingsWindow !== undefined && !settingsWindow.isDestroyed()) { settingsWindow.show(); settingsWindow.focus(); return }
-      settingsWindow = openWallpaperDialog(window, config, update)
-      settingsWindow.once('closed', () => { settingsWindow = undefined })
-    })
-  }
+  return { snapshot: () => ({ ...config }), update, ready: readySettings }
 }

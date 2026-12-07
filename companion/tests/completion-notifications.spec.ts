@@ -52,11 +52,11 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks() })
 
-function setup(language = 'en', present: (body: string, sessionId: string) => boolean = () => false) {
+function setup(language = 'en', present: (body: string, sessionId: string) => boolean = () => false, read = vi.fn()) {
   const window = new BrowserWindow()
   const messages = companionMessages(language)
   const unread = vi.fn()
-  const notifications = new CompletionNotifications(window, 'https://nas.example.com', messages, () => {}, unread, present)
+  const notifications = new CompletionNotifications(window, 'https://nas.example.com', messages, () => {}, unread, present, read)
   const cdp = (method: string, value: unknown) => { window.webContents.debugger.emit('message', {}, method, value) }
   const frame = (direction: 'Sent' | 'Received', message: unknown) => {
     cdp(`Network.webSocketFrame${direction}`, { requestId: 'socket', response: { opcode: 1, payloadData: JSON.stringify(message) } })
@@ -75,8 +75,24 @@ function setup(language = 'en', present: (body: string, sessionId: string) => bo
     event('turn/start', { turn })
     event('turn/end', { turn, reason: { kind } })
   }
-  return { window, notifications, cdp, event, finish, start, messages, unread, toasts: native.toasts as Notification[] }
+  return { window, notifications, cdp, event, finish, start, messages, unread, read, toasts: native.toasts as Notification[] }
 }
+
+it('reads a successful background reply once even when the pet consumes its notification', async () => {
+  const s = setup('en', () => true)
+  await s.notifications.ready
+  s.start()
+  for (const [turn, outcome] of [[1, 'completed'], [2, 'error'], [3, 'aborted'], [4, 'completed']] as const) {
+    native.focused = turn === 4
+    s.event('turn/start', { turn })
+    s.event('assistant/message', { turn, message: { id: `reply-${turn}`, content: [{ type: 'text', text: 'Long reply'.repeat(100) }] } })
+    s.event('turn/end', { turn, reason: { kind: outcome } })
+    s.event('turn/end', { turn, reason: { kind: outcome } })
+  }
+  expect(s.read).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 's', turn: 1, messageId: 'reply-1' }))
+  expect(s.toasts).toHaveLength(0)
+  s.notifications.dispose()
+})
 
 it('routes desktop completions once without native fallback while preserving unread and outcome semantics', async () => {
   const present = vi.fn(() => true)

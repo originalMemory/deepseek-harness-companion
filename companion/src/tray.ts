@@ -1,5 +1,5 @@
 /** Official DesktopTray interaction and whale assets adapted for Companion and macOS running status. */
-import { Menu, nativeImage, Tray, dialog, type NativeImage, type MenuItemConstructorOptions } from 'electron'
+import { Menu, nativeImage, Tray, dialog, type NativeImage } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { COMPANION_NAME } from './identity.ts'
 import type { CompanionMessages } from './locale.ts'
@@ -40,7 +40,7 @@ export class CompanionTray {
     this.tray = tray
     try {
       tray.on('click', open)
-      this.setPetItems([])
+      this.setSettingsAction()
       this.setRunning(undefined)
     } catch (error) { this.dispose(); throw error }
   }
@@ -49,13 +49,13 @@ export class CompanionTray {
   get available(): boolean { return this.tray !== undefined && !this.exiting() }
 
   /**
-   * Refresh the retained pet toggle without replacing tray status or click behavior.
-   * @param items - Current pet actions; an empty list removes them during server replacement.
+   * Refresh the unified settings action without replacing tray status or click behavior.
+   * @param open - Opens local settings; omission removes the action during server replacement.
    */
-  setPetItems(items: MenuItemConstructorOptions[]): void {
+  setSettingsAction(open?: () => void): void {
     try {
       this.tray?.setContextMenu(Menu.buildFromTemplate([
-        { label: this.messages.openApplication, click: this.open }, ...items,
+        { label: this.messages.openApplication, click: this.open }, ...(open === undefined ? [] : [{ label: this.messages.settings, click: open }]),
         { type: 'separator' }, { label: this.messages.quit, click: this.quit },
       ]))
     } catch (_error) { this.unavailable() }

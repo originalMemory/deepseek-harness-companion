@@ -9,9 +9,9 @@
   "type": "module",
   "main": "lib/main.js",
   "packageManager": "pnpm@11.28.5",
-  "engines": { "node": ">=24.9.0" },
+  "engines": { "node": "^24.22.3 || >=26.13.1" },
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsdown --config tsdown.config.ts",
+    "build": "tsdown --config tsdown.config.ts && tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.check.json",
     "start": "pnpm run build && electron .",
     "test": "vitest run",
@@ -20,12 +20,12 @@
     "update": "node scripts/local-build.ts update"
   },
   "devDependencies": {
-    "@types/node": "22.20.1",
-    "electron": "44.7.0",
-    "electron-builder": "26.17.0",
-    "tsdown": "0.22.2",
+    "@types/node": "26.6.11",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "tsdown": "0.23.8",
     "typescript": "6.0.3",
-    "vitest": "4.1.11"
+    "vitest": "5.1.2"
   },
   "build": {
     "appId": "com.deepseek.harness.companion",
