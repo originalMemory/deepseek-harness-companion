@@ -1,6 +1,9 @@
 /** Read-only observation of the page's existing Gateway mux; no requests or credentials are replayed. */
 
 type ObservedSessionId = string & { readonly __observedSessionId: unique symbol }
+type ObservedMessageId = string & { readonly __observedMessageId: unique symbol }
+
+function messageId(value: unknown): value is ObservedMessageId { return typeof value === 'string' && value.length > 0 }
 
 function sessionId(value: unknown): value is ObservedSessionId { return typeof value === 'string' && value.length > 0 }
 
@@ -10,10 +13,11 @@ export interface CompletionNotice {
   readonly turn: number
   readonly outcome: 'completed' | 'error' | 'aborted' | 'ended'
   readonly preview: string
+  readonly messageId?: ObservedMessageId
 }
 
 type Stream = { kind: 'control'; ready: boolean } | { kind: 'follow'; sessionId: ObservedSessionId; ready: boolean }
-interface Progress { turn: number; open: boolean; settled: number; preview: string; controlEnded: boolean }
+interface Progress { turn: number; open: boolean; settled: number; preview: string; messageId?: ObservedMessageId; controlEnded: boolean }
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -144,6 +148,8 @@ export class CompletionProtocol {
     if (data.turn !== progress.turn) return
     if (event.type === 'turn/start') progress.open = data.turn > progress.settled
     if (event.type === 'assistant/message' && record(data.message) && Array.isArray(data.message.content)) {
+      if (messageId(data.message.id)) progress.messageId = data.message.id
+      else delete progress.messageId
       progress.preview = notificationPreview(data.message.content.filter((block: unknown) =>
         record(block) && block.type === 'text' && typeof block.text === 'string')
         .map((block: { text: string }) => block.text).join(' '))
@@ -167,7 +173,7 @@ export class CompletionProtocol {
   reset(): void {
     this.sockets.clear()
     this.known = false
-    for (const state of this.progress.values()) { state.open = false; state.preview = ''; state.controlEnded = false }
+    for (const state of this.progress.values()) { state.open = false; state.preview = ''; delete state.messageId; state.controlEnded = false }
     this.publishActivity()
   }
 
@@ -176,7 +182,7 @@ export class CompletionProtocol {
     if (state === undefined) {
       state = { turn, open: false, settled: 0, preview: '', controlEnded: false }
       this.progress.set(id, state)
-    } else if (turn > state.turn) { state.turn = turn; state.open = false; state.preview = ''; state.controlEnded = false }
+    } else if (turn > state.turn) { state.turn = turn; state.open = false; state.preview = ''; delete state.messageId; state.controlEnded = false }
     return state
   }
 
@@ -215,7 +221,7 @@ export class CompletionProtocol {
     if (streams.some(stream => stream.kind === 'control')) return
     const followed = new Set(streams.flatMap(stream => stream.kind === 'follow' ? [stream.sessionId] : []))
     for (const [id, state] of this.progress) {
-      if (!followed.has(id)) { state.open = false; state.preview = ''; state.controlEnded = false }
+      if (!followed.has(id)) { state.open = false; state.preview = ''; delete state.messageId; state.controlEnded = false }
     }
   }
 
@@ -226,8 +232,9 @@ export class CompletionProtocol {
     state.settled = state.turn
     this.progress.delete(id)
     this.progress.set(id, state)
-    this.notify({ sessionId: id, turn: state.turn, outcome, preview: state.preview })
+    this.notify({ sessionId: id, turn: state.turn, outcome, preview: state.preview, ...(state.messageId === undefined ? {} : { messageId: state.messageId }) })
     state.preview = ''
+    delete state.messageId
   }
 
   private publishActivity(): void {

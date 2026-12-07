@@ -106,19 +106,15 @@ function setup(language = 'en') {
   return { gui, owner, send, initial }
 }
 
-it.each(['en', 'zh-CN'])('owns desktop pet menu copy and selection states for %s', async language => {
-  const s = setup(language)
-  const items = () => s.owner.menuItems().map(({ label, checked, enabled }) => ({ label, checked, enabled }))
-  const off = items()
-  s.owner.toggle()
-  await expect(JSON.stringify({ off, on: items() }, null, 2) + '\n')
-    .toMatchFileSnapshot(`./expected/desktop-pet-${language}.json`)
-})
+function toggle(owner: DesktopPet): void {
+  const current = owner.snapshot()
+  owner.configure(!current.enabled, current.scale)
+}
 
 it('defaults off, waits for existing authentication, persists selection and reuses the exact session', async () => {
   const s = setup()
   expect(s.owner.present('body', 's')).toBe(false)
-  s.owner.toggle()
+  toggle(s.owner)
   expect(native.windows).toHaveLength(1)
   expect(JSON.parse(await readFile(join(root, 'pet-settings.json'), 'utf8'))).toEqual({ enabled: true, scale: 1 })
   s.owner.connected()
@@ -150,7 +146,7 @@ it('defaults off, waits for existing authentication, persists selection and reus
 it('waits for real model readiness, restores the GUI when unavailable and never falls back to a toast', async () => {
   native.query.mockResolvedValue(response(false))
   const s = setup()
-  s.owner.connected(); s.owner.toggle()
+  s.owner.connected(); toggle(s.owner)
   await vi.advanceTimersByTimeAsync(160)
   expect(native.windows[1]!.showInactive).not.toHaveBeenCalled()
   expect(s.owner.present('unavailable', 's')).toBe(true)
@@ -161,13 +157,13 @@ it('waits for real model readiness, restores the GUI when unavailable and never 
   native.query.mockResolvedValue(response(false))
   await vi.advanceTimersByTimeAsync(80)
   expect(s.initial()).toBe('web')
-  s.owner.toggle()
+  toggle(s.owner)
   expect(s.owner.present('native', 's')).toBe(false)
 })
 
 it('uses viewport ratios for hit testing and native DIP for dragging without trusting page screen coordinates', async () => {
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   const pet = native.windows[1]!
   await vi.advanceTimersByTimeAsync(160)
   expect(native.query.mock.calls.length).toBe(2)
@@ -191,7 +187,7 @@ it('uses viewport ratios for hit testing and native DIP for dragging without tru
 
 it('rejects foreign senders, child frames, wrong origins, paths and malformed intents', async () => {
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(160)
   const pet = native.windows[1]!
   const click = { type: 'bubble-click', sessionId: 's' }
@@ -215,7 +211,7 @@ it('discards an in-flight old-page result and bounds hung queries without piling
   const pending = Promise.withResolvers<unknown>()
   native.query.mockReturnValueOnce(pending.promise)
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   const pet = native.windows[1]!
   await vi.advanceTimersByTimeAsync(800)
   expect(native.query).toHaveBeenCalledOnce()
@@ -233,7 +229,7 @@ it('discards an in-flight old-page result and bounds hung queries without piling
 
 it('keeps a native-hidden pet paused, restores initial host on GUI reload, and clears every owned resource', async () => {
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(160)
   const pet = native.windows[1]!
   expect(s.initial()).toBe('desktop')
@@ -257,7 +253,7 @@ it('keeps a native-hidden pet paused, restores initial host on GUI reload, and c
 
 it('requires a new preload handshake after reload even when the page claims model readiness', async () => {
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(160)
   const pet = native.windows[1]!
   pet.webContents.emit('did-start-navigation', {}, pet.webContents.mainFrame.url, false, true)
@@ -272,7 +268,7 @@ it('requires a new preload handshake after reload even when the page claims mode
 it('waits while the shared avatar is disabled and resumes when the same page enables it', async () => {
   native.query.mockResolvedValue(response(false, false, false))
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(31_000)
   expect(native.windows[1]!.destroyed).toBe(false)
   expect(s.initial()).toBe('web')
@@ -285,7 +281,7 @@ it('reports bad settings, preserves the current selection on write failure, and 
   await writeFile(join(root, 'pet-settings.json'), 'invalid')
   const s = setup()
   expect(native.error).toHaveBeenCalledWith('DeepSeek Harness Companion', messages.petSettingsReadFailed)
-  s.owner.connected(); s.owner.toggle()
+  s.owner.connected(); toggle(s.owner)
   const pet = native.windows[1]!
   pet.bounds = { x: 4000, y: 4000, width: 360, height: 680 }
   screen.emit('display-removed')
@@ -293,9 +289,9 @@ it('reports bad settings, preserves the current selection on write failure, and 
   await rm(join(root, 'pet-settings.json'))
   const { mkdir } = await import('node:fs/promises')
   await mkdir(join(root, 'pet-settings.json'))
-  s.owner.toggle()
+  toggle(s.owner)
   expect(pet.destroyed).toBe(false)
-  expect(s.owner.menuItems()[0]!.checked).toBe(true)
+  expect(s.owner.snapshot().enabled).toBe(true)
   expect(native.error).toHaveBeenLastCalledWith('DeepSeek Harness Companion', messages.petSettingsWriteFailed)
 })
 
@@ -306,27 +302,26 @@ it('places and resets the pet on the GUI display instead of the primary display'
   const matching = vi.spyOn(screen, 'getDisplayMatching').mockReturnValue({
     workArea: { x: 1440, y: 1150, width: 2560, height: 1410 },
   } as Electron.Display)
-  s.owner.connected(); s.owner.toggle()
+  s.owner.connected(); toggle(s.owner)
   const pet = native.windows[1]!
   expect(pet.bounds).toEqual({ x: 3640, y: 1948, width: 360, height: 612 })
   expect(matching).toHaveBeenCalledWith(gui.bounds)
   pet.bounds = { x: 1080, y: 1880, width: 360, height: 680 }
-  const reset = s.owner.menuItems()[1]!.click as () => void
-  reset()
+  s.owner.resetPosition()
   expect(pet.bounds).toEqual({ x: 3640, y: 1948, width: 360, height: 612 })
   expect(matching).toHaveBeenCalledWith(gui.bounds)
 })
 
 it('preserves the saved choice on app quit and recreates a closed pet if the GUI cancels quitting', async () => {
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   const pet = native.windows[1]!
   app.emit('before-quit', { preventDefault: vi.fn() })
   const event = { preventDefault: vi.fn() }
   pet.emit('close', event)
   expect(event.preventDefault).not.toHaveBeenCalled()
   pet.destroy()
-  expect(s.owner.menuItems()[0]!.checked).toBe(true)
+  expect(s.owner.snapshot().enabled).toBe(true)
   s.gui.webContents.emit('will-prevent-unload', { preventDefault: vi.fn() })
   expect(native.windows).toHaveLength(3)
   expect(JSON.parse(await readFile(join(root, 'pet-settings.json'), 'utf8'))).toEqual({ enabled: true, scale: 1 })
@@ -334,7 +329,7 @@ it('preserves the saved choice on app quit and recreates a closed pet if the GUI
 
 it('changes only the model stage, persists the scale, and bounds repeated zoom intents', async () => {
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(160)
   const pet = native.windows[1]!
   const zoom = (value: unknown) => ipcMain.emit('companion:pet-scale', {
@@ -347,20 +342,20 @@ it('changes only the model stage, persists the scale, and bounds repeated zoom i
   expect(pet.bounds.y + pet.bounds.height).toBe(bottom)
   expect(JSON.parse(await readFile(join(root, 'pet-settings.json'), 'utf8'))).toEqual({ enabled: true, scale: 0.9 })
   for (let n = 0; n < 10; n++) zoom(-1)
-  expect(s.owner.menuItems()[2]!.enabled).toBe(false)
+  expect(s.owner.snapshot().scale).toBe(0.5)
   expect(JSON.parse(await readFile(join(root, 'pet-settings.json'), 'utf8')).scale).toBe(0.5)
   for (let n = 0; n < 20; n++) zoom(1)
-  expect(s.owner.menuItems()[3]!.enabled).toBe(false)
+  expect(s.owner.snapshot().scale).toBe(1.5)
   expect(JSON.parse(await readFile(join(root, 'pet-settings.json'), 'utf8')).scale).toBe(1.5)
   for (const invalid of [0, NaN, '1', 2, {}, null]) zoom(invalid)
   expect(JSON.parse(await readFile(join(root, 'pet-settings.json'), 'utf8')).scale).toBe(1.5)
-  ;(s.owner.menuItems()[4]!.click as () => void)()
+  s.owner.configure(true, 1)
   expect(JSON.parse(await readFile(join(root, 'pet-settings.json'), 'utf8')).scale).toBe(1)
 })
 
 it('rejects scale intents from the GUI, subframes, hidden pets and an active drag', async () => {
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(160)
   const pet = native.windows[1]!
   ipcMain.emit('companion:pet-scale', { sender: s.gui.webContents, senderFrame: s.gui.webContents.mainFrame }, 1)
@@ -377,7 +372,7 @@ it('crops bubble space without moving the canvas, and releases that space when t
     bounds: { left: 0.2, top: 0.1, right: 0.8, bottom: 0.9 } }
   native.query.mockResolvedValue({ ...response(), layout })
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(160)
   const pet = native.windows[1]!
   pet.setBounds({ ...pet.bounds, x: 300, y: 200 })
@@ -403,7 +398,7 @@ it('crops canvas transparency to the visible contour with fixed margins', async 
     bounds: { left: 0.2, top: 0.1, right: 0.8, bottom: 0.9 },
   } })
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(160)
   const pet = native.windows[1]!
   expect(pet.bounds.width).toBe(240)
@@ -424,7 +419,7 @@ it.each(['center', 'screen edge'])('keeps native bounds and stage placement fixe
     bounds: { left: 0.2, top: 0.1, right: 0.8, bottom: 0.9 } }
   native.query.mockResolvedValue({ ...response(), layout })
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(160)
   const pet = native.windows[1]!
   if (position === 'center') pet.setBounds({ ...pet.bounds, x: 300, y: 200 })
@@ -447,7 +442,7 @@ it('checks the first matching post-scale frame once, then stops sampling animate
     bounds: { left: 0.2, top: 0.1, right: 0.8, bottom: 0.9 } }
   native.query.mockResolvedValue({ ...response(), layout })
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(160)
   expect(native.query.mock.lastCall![0]).toContain('const stage = null')
   const pet = native.windows[1]!
@@ -477,7 +472,7 @@ it('converts cropped CSS dimensions and hit coordinates at non-default Chromium 
     bounds: { left: 0.2, top: 0.1, right: 0.8, bottom: 0.9 },
   } })
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(160)
   expect(native.windows[1]!.bounds.width).toBe(300)
   expect(native.windows[1]!.bounds.height).toBe(550)
@@ -488,7 +483,7 @@ it('restores the character position when quitting with a wider bubble visible', 
     bounds: { left: 0.2, top: 0.1, right: 0.8, bottom: 0.9 } }
   native.query.mockResolvedValue({ ...response(), layout })
   const s = setup()
-  s.owner.toggle(); s.owner.connected()
+  toggle(s.owner); s.owner.connected()
   await vi.advanceTimersByTimeAsync(160)
   const pet = native.windows[1]!
   const bodyCenter = pet.bounds.x + 202, bodyBottom = pet.bounds.y + 520

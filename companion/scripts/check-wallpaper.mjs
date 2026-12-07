@@ -46,6 +46,8 @@ try {
     import {mkdir,writeFile,readFile} from 'node:fs/promises';
     import {join} from 'node:path';
     import {app,BrowserWindow,dialog,nativeImage,screen} from 'electron';
+    import {openSettingsWindow} from ${JSON.stringify(moduleUrl('settings-window.js'))};
+    import {companionMessages} from ${JSON.stringify(moduleUrl('locale.js'))};
     import {installWallpaper} from ${JSON.stringify(moduleUrl('wallpaper.js'))};
     app.setPath('userData',${JSON.stringify(join(root, 'profile'))});
     process.on('uncaughtException',error=>{console.error(error);app.exit(1)});
@@ -59,7 +61,11 @@ try {
       const errors=[];dialog.showErrorBox=(_title,message)=>errors.push(message);
       dialog.showOpenDialog=async()=>{picks++;return {canceled:false,filePaths:[choice]}};
       const win=new BrowserWindow({width:600,height:600,show:false,webPreferences:{preload:${JSON.stringify(join(lib, 'preload.cjs'))},contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false}});
-      const open=installWallpaper(win,${JSON.stringify(origin)});
+      const wallpaper=installWallpaper(win,${JSON.stringify(origin)});
+      const open=()=>openSettingsWindow(win,{
+        snapshot:()=>({server:${JSON.stringify(origin)},version:'fixture',preferences:{readAloud:false,voice:'server'},wallpaper:wallpaper.snapshot(),pet:{enabled:false,scale:1}}),
+        wallpaper:(value,next)=>wallpaper.update(value,next),preferences(){},pet(){return true},resetPetPosition(){},stopReading(){},changeServer(){},
+      },companionMessages('zh-CN'),'wallpaper');
       const wait=async(expression)=>{for(let n=0;n<200;n++){if(await win.webContents.executeJavaScript(expression))return;await new Promise(resolve=>setTimeout(resolve,25))}throw new Error('Timed out: '+expression+' errors: '+JSON.stringify(errors))};
       const image='document.querySelector("[data-companion-wallpaper-layer] img:last-child")';
       try {
@@ -68,13 +74,14 @@ try {
         open();
         const waitSettings=async()=>{for(let n=0;n<200;n++){const candidate=BrowserWindow.getAllWindows().find(other=>other!==win);if(candidate&&!candidate.webContents.isLoading()&&candidate.isVisible()&&candidate.webContents.getURL().startsWith('data:'))return candidate;await new Promise(resolve=>setTimeout(resolve,25))}throw new Error('Settings window did not open')};
         let settings=await waitSettings();
-        const submit=async(action)=>{const loaded=new Promise(resolve=>settings.webContents.once('did-finish-load',resolve));await settings.webContents.executeJavaScript('document.querySelector("button[value='+action+']").click()');await loaded};
+
+        const submit=async(action)=>{const loaded=new Promise(resolve=>settings.webContents.once('did-finish-load',resolve));await settings.webContents.executeJavaScript('document.querySelector("#panel-wallpaper button[value='+action+']").click()');await loaded};
         await submit('choose');
-        assert.equal(await settings.webContents.executeJavaScript('document.querySelector("input[name=dir]").value'),folder);
+        assert.equal(await settings.webContents.executeJavaScript('document.querySelector("#panel-wallpaper input[name=dir]").value'),folder);
         assert.equal(await win.webContents.executeJavaScript('document.documentElement.hasAttribute("data-companion-wallpaper")'),false);
-        await settings.webContents.executeJavaScript('document.querySelector("input[name=intervalMin]").value=7');
+        await settings.webContents.executeJavaScript('document.querySelector("#panel-wallpaper input[name=intervalMin]").value=7');
         settings.focus();settings.webContents.focus();
-        await settings.webContents.executeJavaScript('document.querySelector("input[name=intervalMin]").focus()');
+        await settings.webContents.executeJavaScript('document.querySelector("#panel-wallpaper input[name=intervalMin]").focus()');
         const entered=new Promise(resolve=>settings.webContents.once('did-finish-load',resolve));
         settings.webContents.sendInputEvent({type:'keyDown',keyCode:'Return'});settings.webContents.sendInputEvent({type:'keyUp',keyCode:'Return'});settings.webContents.sendInputEvent({type:'char',keyCode:String.fromCharCode(13)});await entered;
         assert.equal(picks,1,'Enter saves instead of opening the directory picker');
@@ -109,9 +116,9 @@ try {
         assert.equal(await win.webContents.executeJavaScript('getComputedStyle(document.querySelector("[role=dialog]")).backgroundColor'),'rgb(21, 21, 21)');
         if(${JSON.stringify(process.env.COMPANION_WALLPAPER_PAGE_SCREENSHOT??'')}) await writeFile(${JSON.stringify((process.env.COMPANION_WALLPAPER_PAGE_SCREENSHOT??'')+'.dark.png')},(await win.webContents.capturePage()).toPNG());
         await win.webContents.executeJavaScript('document.body.removeAttribute("data-ds-dark-theme")');
-        await settings.webContents.executeJavaScript('document.querySelector("input[name=dim]").value=30');
-        await settings.webContents.executeJavaScript('document.querySelector("input[name=whiten]").value=40');
-        await settings.webContents.executeJavaScript('document.querySelector("input[name=transitionMs]").value=0');
+        await settings.webContents.executeJavaScript('document.querySelector("#panel-wallpaper input[name=dim]").value=30');
+        await settings.webContents.executeJavaScript('document.querySelector("#panel-wallpaper input[name=whiten]").value=40');
+        await settings.webContents.executeJavaScript('document.querySelector("#panel-wallpaper input[name=transitionMs]").value=0');
         await submit('save');
         await wait(image+'?.style.filter.includes("0.7")');
         await wait('getComputedStyle('+image+').opacity==="1"');
@@ -133,10 +140,10 @@ try {
           assert.equal(errors.length,failures+1);
           assert.equal(await readFile(join(app.getPath('userData'),'wallpaper.json'),'utf8'),previousConfig);
           assert.equal(await win.webContents.executeJavaScript(image+'.src'),second);
-          assert.equal(await settings.webContents.executeJavaScript('document.querySelector("[role=status]").textContent'),'未能完成，请检查错误提示后重试。');
+          assert.equal(await settings.webContents.executeJavaScript('document.querySelector("[role=alert]").textContent'),'未能保存，请检查所选目录、服务器连接和配置目录权限后重试。');
         }
         choice=folder;await submit('choose');
-        await settings.webContents.executeJavaScript('document.querySelector("input[name=enabled]").checked=false');
+        await settings.webContents.executeJavaScript('document.querySelector("#panel-wallpaper input[name=enabled]").checked=false');
         await submit('save');
         await wait('!document.documentElement.hasAttribute("data-companion-wallpaper")');
         assert.equal(await win.webContents.executeJavaScript('document.body.hasAttribute("data-we-wallpaper")'),false);
@@ -152,7 +159,7 @@ try {
         assert.deepEqual(settings.getNormalBounds(),layout);
         const moved=new Promise(resolve=>settings.once('move',resolve));settings.setPosition(layout.x+20,layout.y+20);await moved;
         const forcedLayout=settings.getNormalBounds();settings.destroy();
-        assert.deepEqual(JSON.parse(await readFile(join(app.getPath('userData'),'wallpaper-window-state.json'),'utf8')),forcedLayout);
+        assert.deepEqual(JSON.parse(await readFile(join(app.getPath('userData'),'settings-window-state.json'),'utf8')),forcedLayout);
         open();settings=await waitSettings();
         assert.deepEqual(settings.getNormalBounds(),forcedLayout);
         assert.equal(await readFile(join(app.getPath('userData'),'window-state.json'),'utf8'),mainLayout);
@@ -162,7 +169,7 @@ try {
   `)
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
-  child = spawn(createRequire(new URL('../package.json', import.meta.url))('electron'), [root], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  child = spawn(createRequire(new URL('../package.json', import.meta.url))('electron'), [root, '--force-color-profile=srgb'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { output += chunk })

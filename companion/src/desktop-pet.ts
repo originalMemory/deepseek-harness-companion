@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, screen, type MenuItemConstructorOptions, type Rectangle } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, screen, type Rectangle } from 'electron'
 import { COMPANION_NAME } from './identity.ts'
 import type { CompanionMessages } from './locale.ts'
 import { petIntent } from './pet-protocol.ts'
@@ -37,8 +37,6 @@ export class DesktopPet {
   private settingsReported = false
   private cleanupWindow: (() => void) | undefined
   private readonly guiContents: Electron.WebContents
-  /** Called after a preference changes; omission leaves menus to their caller. */
-  changed: () => void = () => {}
 
   /**
    * @param gui - Retained remote GUI; its existing session and main-frame identity are reused.
@@ -78,29 +76,22 @@ export class DesktopPet {
     if (this.enabled) this.open()
   }
 
-  /**
-   * Build menu actions reflecting the saved user choice, including failed or loading pets.
-   * @returns Fresh native items; callers refresh them after changed().
-   */
-  menuItems(): MenuItemConstructorOptions[] {
-    return [
-      { label: this.messages.showPet, type: 'checkbox', checked: this.enabled, click: () => { this.toggle() } },
-      { label: this.messages.resetPetPosition, enabled: this.enabled, click: () => { this.resetPosition() } },
-      { label: this.messages.petSmaller, enabled: this.enabled && this.scale > 0.5, click: () => { this.setScale(this.scale - 0.1) } },
-      { label: this.messages.petLarger, enabled: this.enabled && this.scale < 1.5, click: () => { this.setScale(this.scale + 0.1) } },
-      { label: this.messages.petResetScale, enabled: this.enabled, click: () => { this.setScale(1) } },
-    ]
-  }
+  /** @returns Current persisted desktop pet choices. */
+  snapshot(): { enabled: boolean; scale: number } { return { enabled: this.enabled, scale: this.scale } }
 
-  /** Toggle the user preference; write failure preserves both the preference and current window. */
-  toggle(): void {
-    if (this.disposed) return
-    const enabled = !this.enabled
-    if (!this.save(enabled, this.scale)) { this.changed(); return }
-    this.enabled = enabled
+  /** Save both choices before changing the pet window.
+   * @param enabled - Whether the pet owns the avatar.
+   * @param scale - Validated character size, from 0.5 to 1.5.
+   * @returns Whether the choices were persisted and applied.
+   */
+  configure(enabled: boolean, scale: number): boolean {
+    if (this.disposed || !this.save(enabled, scale)) return false
+    const wasEnabled = this.enabled
+    this.enabled = enabled; this.scale = scale
     if (!enabled) this.closeWindow()
-    else if (this.authenticated) this.open()
-    this.changed()
+    else if (!wasEnabled && this.authenticated) this.open()
+    else { this.geometryPending = true; this.resizeModel() }
+    return true
   }
 
   private save(enabled: boolean, scale: number): boolean {
@@ -119,11 +110,7 @@ export class DesktopPet {
     if (this.disposed || !this.enabled) return
     const scale = Math.max(0.5, Math.min(1.5, Math.round(value * 100) / 100))
     if (scale === this.scale) return
-    if (!this.save(this.enabled, scale)) { this.changed(); return }
-    this.scale = scale
-    this.geometryPending = true
-    this.resizeModel()
-    this.changed()
+    this.configure(this.enabled, scale)
   }
 
   /**
@@ -153,7 +140,6 @@ export class DesktopPet {
     ipcMain.removeListener('companion:pet-scale', this.scaleIntent)
     app.off('before-quit', this.beginQuit)
     this.guiContents.off('will-prevent-unload', this.cancelQuit)
-    this.changed = () => {}
   }
 
   private readonly beginQuit = (): void => { this.quitting = true }
@@ -316,7 +302,8 @@ export class DesktopPet {
     return true
   }
 
-  private resetPosition(): void {
+  /** Restore the pet to its default display position. */
+  resetPosition(): void {
     const pet = this.window
     if (pet === undefined || pet.isDestroyed()) return
     const bounds = this.defaultBounds()
@@ -454,7 +441,7 @@ export class DesktopPet {
       contents.send('companion:pet-control', { type: 'visibility', visible: true })
       monitor()
     })
-    pet.on('close', event => { if (!this.quitting) { event.preventDefault(); this.toggle() } })
+    pet.on('close', event => { if (!this.quitting) { event.preventDefault(); this.configure(false, this.scale) } })
     pet.once('closed', () => {
       if (!current() && this.window !== pet) return
       this.window = undefined

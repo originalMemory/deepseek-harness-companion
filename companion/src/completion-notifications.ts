@@ -30,6 +30,7 @@ export class CompletionNotifications {
    * @param messages - Localized notification and failure copy.
    * @param activity - Updates the tray with observed running turns, or undefined when observation is unavailable.
    * @param unread - Marks a live background completion independently of native notification availability.
+   * @param readAloud - Starts optional background reading independently of notification presentation.
    * @param present - Optional desktop presenter; true consumes presentation even when unavailable, false retains native toasts.
    */
   constructor(
@@ -37,6 +38,7 @@ export class CompletionNotifications {
     activity: (count: number | undefined) => void = () => {},
     private readonly unread: () => void = () => {},
     private readonly present: (body: string, sessionId: string) => boolean = () => false,
+    private readonly readAloud: (notice: CompletionNotice) => void = () => {},
   ) {
     this.protocol = new CompletionProtocol(origin, notice => { this.show(notice) }, activity)
     this.contents = window.webContents
@@ -119,6 +121,7 @@ export class CompletionNotifications {
       case 'ended': body = this.messages.turnEnded; break
     }
     this.unread()
+    if (notice.outcome === 'completed' && notice.messageId !== undefined) this.readAloud(notice)
     if (!this.present(body, notice.sessionId)) this.toast(body)
   }
 

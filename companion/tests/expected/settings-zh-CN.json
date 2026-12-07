@@ -1,0 +1,7 @@
+{
+  "tabs": ["通用", "通知与朗读", "背景", "桌宠"],
+  "speechTitle": "通知与朗读",
+  "automaticReading": "自动朗读后台回复",
+  "voices": ["跟随服务器设置", "Stella · 女声", "Tide · 男声"],
+  "speechActions": ["停止朗读", "保存更改"]
+}

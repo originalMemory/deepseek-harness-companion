@@ -73,13 +73,11 @@ try {
     const wait=async(predicate)=>{const deadline=Date.now()+8000;while(!await predicate()){
       if(Date.now()>deadline)throw new Error('Pet state timed out');await new Promise(resolve=>setTimeout(resolve,30))}};
     app.whenReady().then(async()=>{
-      let gui;const preloadErrors=[];let petToggle,petReset,resetSize;let unread=0,toasts=0;
+      let gui;const preloadErrors=[];let settingsAction;let unread=0,toasts=0;
       const loaded=Promise.withResolvers();
       const build=Menu.buildFromTemplate;
       Menu.buildFromTemplate=function(items){
-        petToggle=items.find(item=>item.label===companionMessages('en').showPet)??petToggle;
-        petReset=items.find(item=>item.label===companionMessages('en').resetPetPosition)??petReset;
-        resetSize=items.find(item=>item.label===companionMessages('en').petResetScale)??resetSize;
+        settingsAction=items.find(item=>item.label===companionMessages('en').settings)??settingsAction;
         return build.call(this,items);
       };
       Menu.prototype.popup=function(options){options?.callback?.()};
@@ -88,7 +86,16 @@ try {
         gui=window;
         gui.webContents.on('preload-error',(_event,_path,error)=>preloadErrors.push(String(error)));
         gui.webContents.on('did-finish-load',()=>{if(gui.webContents.getURL()===${JSON.stringify(origin + '/')})loaded.resolve()});
-      },{available:false,setRunning(){},setFocused(){},markUnread(){unread++},setPetItems(){}},undefined,app.getPath('userData'));
+      },{available:false,setRunning(){},setFocused(){},markUnread(){unread++},setSettingsAction(){}},undefined,app.getPath('userData'));
+      const petAction=async(action,enabled=true)=>{
+        gui.emit('system-context-menu',{preventDefault(){}});await wait(()=>!!settingsAction);settingsAction.click();
+        await wait(()=>BrowserWindow.getAllWindows().some(window=>window!==gui&&window.getTitle()==='Settings'&&!window.webContents.isLoading()));
+        const settings=BrowserWindow.getAllWindows().find(window=>window!==gui&&window.getTitle()==='Settings');
+        await settings.webContents.executeJavaScript('document.getElementById("tab-pet").click();document.getElementById("petEnabled").checked='+enabled);
+        const loaded=new Promise(resolve=>settings.webContents.once('did-finish-load',resolve));
+        await settings.webContents.executeJavaScript('document.querySelector("#panel-pet button[value='+action+']").click()');await loaded;
+        settings.close();await wait(()=>settings.isDestroyed());
+      };
       const cdp=(method,value)=>gui.webContents.debugger.emit('message',{},method,value);
       const item=value=>cdp('Network.webSocketFrameReceived',{requestId:'fixture',response:{opcode:1,payloadData:JSON.stringify({type:'item',streamId:'follow',value})}});
       const complete=(turn,text)=>{
@@ -111,7 +118,7 @@ try {
         await wait(async()=>pet.isVisible()&&await gui.webContents.executeJavaScript('document.documentElement.dataset.companionAvatarHost==="desktop"'));
         const target=screen.getAllDisplays().find(display=>display.id!==screen.getPrimaryDisplay().id)??screen.getPrimaryDisplay();
         gui.setBounds({x:target.workArea.x+10,y:target.workArea.y+10,width:Math.min(900,target.workArea.width-20),height:Math.min(700,target.workArea.height-20)});
-        gui.emit('system-context-menu',{preventDefault(){}});assert.ok(petReset);petReset.click();
+        await petAction('resetPosition');
         const area=screen.getDisplayMatching(gui.getBounds()).workArea;
         const expectedWidth=240,expectedHeight=440;
         assert.deepEqual(pet.getContentBounds(),{x:area.x+area.width-expectedWidth,y:area.y+area.height-expectedHeight,width:expectedWidth,height:expectedHeight});
@@ -142,7 +149,7 @@ try {
         assert.equal(JSON.parse(readFileSync(join(app.getPath('userData'),'pet-settings.json'),'utf8')).scale,expectedScale);
         await wheel('.dsh-avatar-bubble-text');
         assert.equal((await bubbleMetrics()).model,afterScale.model,'bubble wheel keeps scrolling instead of scaling the character');
-        gui.emit('system-context-menu',{preventDefault(){}});assert.ok(resetSize);resetSize.click();
+        await petAction('resetSize');
         await wait(async()=>Math.abs((await bubbleMetrics()).model-beforeScale.model)<1);
         await wait(async()=>Object.values(await margins()).every(value=>value>=11.5&&value<14));
         pet.setPosition(pet.getBounds().x,area.y);
@@ -157,8 +164,7 @@ try {
         catch(error){console.log('Hidden-pet diagnostics',JSON.stringify({visible:pet.isVisible(),errors,page:await pet.webContents.executeJavaScript('({controls:window.controls,hidden:document.hidden,state:window.dshCompanionPet.getState()})')}));throw error}
         gui.hide();complete(3,'must not reappear');
         assert.equal(pet.isVisible(),false);
-        gui.emit('system-context-menu',{preventDefault(){}});
-        assert.ok(petToggle);petToggle.click();assert.equal(pet.isDestroyed(),true);
+        await petAction('save',false);assert.equal(pet.isDestroyed(),true);
         await wait(()=>gui.webContents.executeJavaScript('document.documentElement.dataset.companionAvatarHost==="web"'));
         assert.equal(ipcMain.listenerCount('companion:pet-intent'),0);
         assert.equal(toasts,0);assert.equal(unread,2);

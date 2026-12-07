@@ -9,7 +9,7 @@ import { companionMessages } from '../src/locale.ts'
 import { COMPANION_NAME } from '../src/identity.ts'
 import type { CompanionTray } from '../src/tray.ts'
 
-vi.mock('../src/wallpaper.ts', () => ({ installWallpaper: () => () => {} }))
+vi.mock('../src/wallpaper.ts', () => ({ installWallpaper: () => ({ ready: Promise.resolve(true) }) }))
 
 const monitoring = vi.hoisted(() => ({ ready: vi.fn<() => Promise<void>>(async () => {}), dispose: vi.fn() }))
 vi.mock('../src/window-chrome.ts', () => ({
@@ -195,6 +195,7 @@ it('isolates persistent remote cookies, denies native permissions and returns to
   expect(native.create.mock.lastCall![0].webPreferences).toEqual({
     preload: '/companion/preload.cjs',
     additionalArguments: ['--companion-avatar-host'],
+    autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false,
     session: native.storage, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
   })
   const callback = vi.fn()
