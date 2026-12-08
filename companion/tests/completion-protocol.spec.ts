@@ -2,8 +2,8 @@ import { expect, it, vi } from 'vitest'
 import { CompletionProtocol, notificationPreview } from '../src/completion-protocol.ts'
 
 function setup(path = '/remote/api/remote.mux') {
-  const notify = vi.fn()
-  const protocol = new CompletionProtocol('https://nas.example.com', notify)
+  const notify = vi.fn(), changed = vi.fn()
+  const protocol = new CompletionProtocol('https://nas.example.com', notify, changed)
   protocol.created('socket', `wss://nas.example.com${path}?device=not-retained`)
   const open = (streamId: string, endpoint: string, request = {}) => {
     protocol.sent('socket', JSON.stringify({ type: 'open', streamId, endpoint, payload: { args: { request } } }))
@@ -18,7 +18,7 @@ function setup(path = '/remote/api/remote.mux') {
   }
   open('control', 'session/control')
   open('follow', 'session/follow', { address: { kind: 'session', sessionId: 'session-1' } })
-  return { notify, protocol, open, item, event, boundary, projection }
+  return { notify, changed, protocol, open, item, event, boundary, projection }
 }
 
 it.each(['/api/remote.mux', '/remote/api/remote.mux'])('observes one durable successful turn on %s and excludes reasoning', (path) => {
@@ -41,6 +41,37 @@ it('reports background control-stream transitions without claiming they succeede
   s.projection('background', 2, null)
   s.projection('background', 2, null)
   expect(s.notify).toHaveBeenCalledExactlyOnceWith({ sessionId: 'background', turn: 2, outcome: 'ended', preview: '' })
+})
+
+it.each(['NO_REPLY', 'NO_REPLAY'].flatMap(marker => [marker, ` \n${marker}\t `, `\`${marker}\``, `**${marker}**`, '```text\n' + marker + '\n```', `# ${marker}`]))('settles %j without a reminder and allows the next ordinary reply', text => {
+  const s = setup()
+  s.event('turn/start', { turn: 1 })
+  s.event('assistant/message', { turn: 1, message: { id: 'silent-reply', content: [{ type: 'text', text }] } })
+  s.event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  s.event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  s.projection('session-1', 1, null)
+  expect(s.notify).not.toHaveBeenCalled()
+  expect(s.changed.mock.calls.map(call => call[0])).toEqual([1, 0])
+  s.event('turn/start', { turn: 2 })
+  s.event('assistant/message', { turn: 2, message: { id: 'normal-reply', content: [{ type: 'text', text: 'Done' }] } })
+  s.event('turn/end', { turn: 2, reason: { kind: 'completed' } })
+  expect(s.notify).toHaveBeenCalledExactlyOnceWith({ sessionId: 'session-1', turn: 2, outcome: 'completed', preview: 'Done', messageId: 'normal-reply' })
+})
+
+it.each(['The marker is NO_REPLY', 'NO_REPLY\nDone', 'The marker is NO_REPLAY', 'NO_REPLAY\nDone', '`NO_REPLAY` means silence', 'NO_REPLAY ' + 'x'.repeat(400)])('keeps ordinary text %j eligible for reminders', text => {
+  const s = setup()
+  s.event('turn/start', { turn: 1 })
+  s.event('assistant/message', { turn: 1, message: { content: [{ type: 'text', text }] } })
+  s.event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  expect(s.notify).toHaveBeenCalledOnce()
+})
+
+it('uses only the final assistant message when an earlier step contains NO_REPLAY', () => {
+  const s = setup()
+  s.event('turn/start', { turn: 1 })
+  for (const text of ['NO_REPLAY', 'Final answer']) s.event('assistant/message', { turn: 1, message: { content: [{ type: 'text', text }] } })
+  s.event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  expect(s.notify).toHaveBeenCalledExactlyOnceWith({ sessionId: 'session-1', turn: 1, outcome: 'completed', preview: 'Final answer' })
 })
 
 it('keeps the final full reply ID separate from the truncated preview and clears it before another turn', () => {
@@ -124,8 +155,8 @@ it('does not count a dropped socket or removed subscription as completion', () =
 })
 
 it.each(['wss://other.example.com/api/remote.mux', 'wss://nas.example.com/pet/ws', 'https://nas.example.com/api/remote.mux'])('rejects unrelated sockets: %s', (address) => {
-  const notify = vi.fn()
-  const protocol = new CompletionProtocol('https://nas.example.com', notify)
+  const notify = vi.fn(), changed = vi.fn()
+  const protocol = new CompletionProtocol('https://nas.example.com', notify, changed)
   protocol.created('socket', address)
   protocol.sent('socket', JSON.stringify({ type: 'open', streamId: 'control', endpoint: 'session/control' }))
   for (const openTurnStartSeq of [10, null]) protocol.received('socket', JSON.stringify({ type: 'item', streamId: 'control',

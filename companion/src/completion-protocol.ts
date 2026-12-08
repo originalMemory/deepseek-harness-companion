@@ -232,7 +232,7 @@ export class CompletionProtocol {
     state.settled = state.turn
     this.progress.delete(id)
     this.progress.set(id, state)
-    this.notify({ sessionId: id, turn: state.turn, outcome, preview: state.preview, ...(state.messageId === undefined ? {} : { messageId: state.messageId }) })
+    if (state.preview !== 'NO_REPLY' && state.preview !== 'NO_REPLAY') this.notify({ sessionId: id, turn: state.turn, outcome, preview: state.preview, ...(state.messageId === undefined ? {} : { messageId: state.messageId }) })
     state.preview = ''
     delete state.messageId
   }

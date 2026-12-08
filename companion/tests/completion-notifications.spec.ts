@@ -94,6 +94,23 @@ it('reads a successful background reply once even when the pet consumes its noti
   s.notifications.dispose()
 })
 
+it.each(['NO_REPLY', 'NO_REPLAY'].flatMap(text => [false, true].map(desktop => ({ text, desktop }))))('does not notify, mark unread or read $text with desktop presentation $desktop', async ({ text, desktop }) => {
+  const present = vi.fn(() => desktop), s = setup('en', present)
+  await s.notifications.ready
+  s.start()
+  s.event('turn/start', { turn: 1 })
+  s.event('assistant/message', { turn: 1, message: { id: 'silent-reply', content: [
+    { type: 'reasoning', text: 'Internal reasoning' }, { type: 'text', text: ` \n\`${text}\`\n` },
+  ] } })
+  s.event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  s.event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  expect(s.toasts).toHaveLength(0)
+  expect(present).not.toHaveBeenCalled()
+  expect(s.read).not.toHaveBeenCalled()
+  expect(s.unread).not.toHaveBeenCalled()
+  s.notifications.dispose()
+})
+
 it('routes desktop completions once without native fallback while preserving unread and outcome semantics', async () => {
   const present = vi.fn(() => true)
   const s = setup('en', present)
