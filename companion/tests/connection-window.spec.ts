@@ -11,7 +11,10 @@ import type { CompanionTray } from '../src/tray.ts'
 
 vi.mock('../src/wallpaper.ts', () => ({ installWallpaper: () => ({ ready: Promise.resolve(true) }) }))
 
-const monitoring = vi.hoisted(() => ({ ready: vi.fn<() => Promise<void>>(async () => {}), dispose: vi.fn() }))
+const monitoring = vi.hoisted(() => ({
+  ready: vi.fn<() => Promise<void>>(async () => {}), dispose: vi.fn(),
+  observe: vi.fn<(activity: (count: number | undefined) => void, unread: () => void) => void>(),
+}))
 vi.mock('../src/window-chrome.ts', () => ({
   captionPreload: '/companion/preload.cjs', remoteWindowChrome: () => ({ titleBarStyle: 'hidden' }),
   hideCompanionWindow: (window: FakeWindow) => { window.hide() },
@@ -21,6 +24,9 @@ vi.mock('../src/window-chrome.ts', () => ({
 }))
 vi.mock('../src/completion-notifications.ts', () => ({
   CompletionNotifications: class {
+    constructor(_window: FakeWindow, _origin: string, _messages: object, ...callbacks: Parameters<typeof monitoring.observe>) {
+      monitoring.observe(...callbacks)
+    }
     get ready() { return monitoring.ready() }
     dispose = monitoring.dispose
   },
@@ -57,6 +63,8 @@ class FakeWindow extends EventEmitter {
     setWindowOpenHandler: vi.fn<(handler: (details: { url: string }) => { action: string }) => void>(),
   })
   show = vi.fn()
+  flashFrame = vi.fn()
+  setProgressBar = vi.fn()
   setMenu = vi.fn()
   isVisible = vi.fn(() => true)
   isFocused = vi.fn(() => true)
@@ -235,6 +243,30 @@ it('starts a renderer before awaiting network observation, then opens the server
   renderer.resolve(undefined)
   await vi.waitFor(() => { expect(window.loadURL).toHaveBeenLastCalledWith('https://nas.example.com/') })
   expect(monitoring.ready).toHaveBeenCalledOnce()
+  window.close()
+  expect(await result).toBe('quit')
+})
+
+it('keeps Windows taskbar progress independent of unread reminders', async () => {
+  const { window } = await fixture()
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+  const result = openRemoteWindow('https://nas.example.com/', locale.messages, vi.fn())
+  const [activity, unread] = monitoring.observe.mock.calls[0]!
+  window.isFocused.mockReturnValue(false)
+  window.emit('blur')
+  activity(2)
+  activity(1)
+  unread()
+  expect(window.flashFrame).toHaveBeenLastCalledWith(true)
+  window.isFocused.mockReturnValue(true)
+  window.emit('focus')
+  expect(window.flashFrame).toHaveBeenLastCalledWith(false)
+  expect(window.setProgressBar).toHaveBeenLastCalledWith(0, { mode: 'indeterminate' })
+  activity(0)
+  expect(window.setProgressBar).toHaveBeenLastCalledWith(-1)
+  activity(1)
+  activity(undefined)
+  expect(window.setProgressBar).toHaveBeenLastCalledWith(-1)
   window.close()
   expect(await result).toBe('quit')
 })

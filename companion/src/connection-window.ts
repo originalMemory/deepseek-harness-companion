@@ -147,7 +147,11 @@ export function openRemoteWindow(
     !window.isDestroyed() && contents === window.webContents && permission === 'clipboard-sanitized-write'
     && details.isMainFrame && selectedOrigin(requestingOrigin))
   ownWindow(window)
-  const attention = (): void => { tray?.setFocused(!window.isDestroyed() && window.isVisible() && window.isFocused()) }
+  const attention = (): void => {
+    const focused = !window.isDestroyed() && window.isVisible() && window.isFocused()
+    tray?.setFocused(focused)
+    if (focused && process.platform === 'win32') window.flashFrame(false)
+  }
   window.on('focus', attention).on('blur', attention).on('show', attention).on('hide', attention).on('minimize', attention).on('restore', attention)
   attention()
   return new Promise((resolve) => {
@@ -189,8 +193,15 @@ export function openRemoteWindow(
     }
     const notifications = new CompletionNotifications(window, origin, messages, count => {
       tray?.setRunning(count)
+      if (process.platform === 'win32' && !window.isDestroyed()) {
+        if (count !== undefined && count > 0) window.setProgressBar(0, { mode: 'indeterminate' })
+        else window.setProgressBar(-1)
+      }
       if (count !== undefined) pet?.connected()
-    }, () => { tray?.markUnread() }, (body, sessionId) => pet?.present(body, sessionId) ?? false, notice => { speech?.read(notice) })
+    }, () => {
+      tray?.markUnread()
+      if (process.platform === 'win32') window.flashFrame(true)
+    }, (body, sessionId) => pet?.present(body, sessionId) ?? false, notice => { speech?.read(notice) })
     window.once('closed', () => {
       notifications.dispose()
       speech?.dispose()
