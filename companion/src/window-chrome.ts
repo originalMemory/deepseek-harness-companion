@@ -1,6 +1,6 @@
 /** Platform-native captions with same-origin appearance and menu IPC. */
 import { fileURLToPath } from 'node:url'
-import { ipcMain, Menu, nativeTheme, type BrowserWindow, type BrowserWindowConstructorOptions, type MenuItemConstructorOptions } from 'electron'
+import { app, ipcMain, Menu, nativeTheme, type BrowserWindow, type BrowserWindowConstructorOptions, type MenuItemConstructorOptions } from 'electron'
 import { COMPANION_NAME } from './identity.ts'
 import type { CompanionMessages } from './locale.ts'
 
@@ -132,12 +132,26 @@ export function installWindowChrome(window: BrowserWindow, origin: string, messa
 }
 
 /**
- * Hide a window, leaving macOS fullscreen before removing its visible window.
+ * Hide a window, yielding Windows or macOS focus while retaining other Companion windows.
  * @param window - Existing Companion window.
  */
 export function hideCompanionWindow(window: BrowserWindow): void {
+  const hide = (): void => {
+    if (window.isDestroyed()) return
+    // Windows cannot deactivate an already hidden window.
+    if (process.platform === 'win32' && window.isFocused()) window.blur()
+    window.hide()
+    if (process.platform === 'darwin' && app.isActive()) {
+      // Unhiding restores child windows too; keep the main window and its children hidden.
+      app.once('did-resign-active', () => {
+        app.show()
+        if (!window.isDestroyed()) window.hide()
+      })
+      app.hide()
+    }
+  }
   if (process.platform === 'darwin' && window.isFullScreen()) {
-    window.once('leave-full-screen', () => { if (!window.isDestroyed()) window.hide() })
+    window.once('leave-full-screen', hide)
     window.setFullScreen(false)
-  } else window.hide()
+  } else hide()
 }

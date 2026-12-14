@@ -1,14 +1,15 @@
 import { EventEmitter } from 'node:events'
-import { afterEach, expect, it, vi } from 'vitest'
-import { BrowserWindow, ipcMain, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
 import { companionMessages } from '../src/locale.ts'
-import { installWindowChrome, remoteWindowChrome } from '../src/window-chrome.ts'
+import { hideCompanionWindow, installWindowChrome, remoteWindowChrome } from '../src/window-chrome.ts'
 
 const native = vi.hoisted(() => ({
   handlers: new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>(),
   items: [] as MenuItemConstructorOptions[],
 }))
 vi.mock('electron', () => ({
+  app: Object.assign(new EventEmitter(), { isActive: vi.fn(() => true), hide: vi.fn(), show: vi.fn() }),
   nativeTheme: { shouldUseDarkColors: false },
   ipcMain: Object.assign(new EventEmitter(), {
     handle: (name: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => { native.handlers.set(name, handler) },
@@ -28,10 +29,15 @@ vi.mock('electron', () => ({
     })
     isDestroyed = () => false
     isFullScreen = () => false
+    isFocused = () => true
+    blur = vi.fn()
+    hide = vi.fn()
+    setFullScreen = vi.fn()
     setTitleBarOverlay = vi.fn()
   },
 }))
-afterEach(() => { ipcMain.removeAllListeners(); native.handlers.clear() })
+beforeEach(() => { vi.mocked(app.isActive).mockReturnValue(true) })
+afterEach(() => { ipcMain.removeAllListeners(); app.removeAllListeners(); native.handlers.clear(); vi.restoreAllMocks(); vi.clearAllMocks() })
 
 it.each(['meta', 'control'] as const)('opens unified settings on %s+comma and removes the keyboard listener on close', modifier => {
   const window = new BrowserWindow(), settings = vi.fn()
@@ -104,4 +110,87 @@ it('uses the embedded macOS caption geometry', () => {
     expect(chrome.trafficLightPosition).toEqual({ x: 16, y: 18 })
     expect(chrome.titleBarOverlay).toBeUndefined()
   } finally { vi.restoreAllMocks() }
+})
+
+
+it('returns macOS application focus and restores other windows only after deactivation', () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+  const window = new BrowserWindow()
+  hideCompanionWindow(window)
+  expect(window.hide).toHaveBeenCalledOnce()
+  expect(app.hide).toHaveBeenCalledOnce()
+  expect(app.show).not.toHaveBeenCalled()
+  app.emit('did-resign-active', {})
+  expect(app.show).toHaveBeenCalledOnce()
+  expect(window.hide).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(app.show).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(window.hide).mock.invocationCallOrder[1]!)
+  expect(app.listenerCount('did-resign-active')).toBe(0)
+  expect(vi.mocked(window.hide).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(app.hide).mock.invocationCallOrder[0]!)
+})
+
+it('does not hide or unhide the application when macOS focus already belongs elsewhere', () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+  vi.spyOn(app, 'isActive').mockReturnValue(false)
+  hideCompanionWindow(new BrowserWindow())
+  expect(app.hide).not.toHaveBeenCalled()
+  expect(app.listenerCount('did-resign-active')).toBe(0)
+})
+
+it('hides only the window on Linux', () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+  const window = new BrowserWindow()
+  hideCompanionWindow(window)
+  expect(window.hide).toHaveBeenCalledOnce()
+  expect(window.blur).not.toHaveBeenCalled()
+  expect(app.hide).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('waits for macOS fullscreen exit before hiding; destroyed=%s', destroyed => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+  const window = new BrowserWindow()
+  vi.spyOn(window, 'isFullScreen').mockReturnValue(true)
+  hideCompanionWindow(window)
+  expect(window.setFullScreen).toHaveBeenCalledExactlyOnceWith(false)
+  expect(window.hide).not.toHaveBeenCalled()
+  expect(app.hide).not.toHaveBeenCalled()
+  vi.spyOn(window, 'isDestroyed').mockReturnValue(destroyed)
+  window.emit('leave-full-screen')
+  expect(window.hide).toHaveBeenCalledTimes(destroyed ? 0 : 1)
+  expect(app.hide).toHaveBeenCalledTimes(destroyed ? 0 : 1)
+})
+
+
+it.each([false, true])('yields Windows focus before hiding; fullscreen=%s', fullscreen => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+  const window = new BrowserWindow()
+  vi.spyOn(window, 'isFullScreen').mockReturnValue(fullscreen)
+  hideCompanionWindow(window)
+  expect(window.blur).toHaveBeenCalledOnce()
+  expect(window.hide).toHaveBeenCalledOnce()
+  expect(vi.mocked(window.blur).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(window.hide).mock.invocationCallOrder[0]!)
+  expect(window.setFullScreen).not.toHaveBeenCalled()
+  expect(app.hide).not.toHaveBeenCalled()
+  expect(app.show).not.toHaveBeenCalled()
+})
+
+it('hides an unfocused Windows window without changing application focus', () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+  const window = new BrowserWindow()
+  vi.spyOn(window, 'isFocused').mockReturnValue(false)
+  hideCompanionWindow(window)
+  expect(window.hide).toHaveBeenCalledOnce()
+  expect(window.blur).not.toHaveBeenCalled()
+  expect(app.hide).not.toHaveBeenCalled()
+})
+
+
+it('does not access a macOS window destroyed before application deactivation', () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+  const window = new BrowserWindow()
+  hideCompanionWindow(window)
+  vi.spyOn(window, 'isDestroyed').mockReturnValue(true)
+  app.emit('did-resign-active', {})
+  expect(app.show).toHaveBeenCalledOnce()
+  expect(window.hide).toHaveBeenCalledOnce()
+  expect(app.listenerCount('did-resign-active')).toBe(0)
 })
