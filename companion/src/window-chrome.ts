@@ -40,8 +40,9 @@ export const captionPreload = fileURLToPath(new URL('./preload.cjs', import.meta
  * @param avatarHost - Current avatar owner; omission leaves the avatar in the GUI.
  */
 export function installWindowChrome(window: BrowserWindow, origin: string, messages: CompanionMessages, change: () => void, settings?: () => void, avatarHost: () => 'web' | 'desktop' = () => 'web'): void {
+  const contents = window.webContents
   const trusted = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
-    !window.isDestroyed() && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame
+    !window.isDestroyed() && event.sender === contents && event.senderFrame === contents.mainFrame
     && event.senderFrame !== null && new URL(event.senderFrame.url).origin === origin
   const initialHost = (event: Electron.IpcMainEvent): void => {
     event.returnValue = trusted(event) ? avatarHost() : 'web'
@@ -67,7 +68,7 @@ export function installWindowChrome(window: BrowserWindow, origin: string, messa
     event.preventDefault()
     settings()
   }
-  window.webContents.on('before-input-event', settingsShortcut)
+  contents.on('before-input-event', settingsShortcut)
   window.on('system-context-menu', (event) => {
     event.preventDefault()
     // Let Electron finish handling the native context-menu event before opening its replacement.
@@ -78,7 +79,7 @@ export function installWindowChrome(window: BrowserWindow, origin: string, messa
   const contextMenu = (event: Electron.IpcMainEvent, x: unknown, y: unknown): void => {
     if (!trusted(event) || typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)
       || x < 0 || y < 0 || x > 100_000 || y > 100_000) return
-    const zoom = window.webContents.getZoomFactor()
+    const zoom = contents.getZoomFactor()
     Menu.buildFromTemplate(applicationItems()).popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom) })
   }
   if (process.platform === 'darwin') ipcMain.on(contextMenuChannel, contextMenu)
@@ -94,22 +95,22 @@ export function installWindowChrome(window: BrowserWindow, origin: string, messa
         || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > 100_000 || y > 100_000) throw new Error('Companion: rejected caption menu request')
       const edit = (label: string, keyCode: string, control = true): MenuItemConstructorOptions => ({ label, click: () => {
         const modifiers: Array<'control'> = control ? ['control'] : []
-        window.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
-        window.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+        contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+        contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
       } })
       const items: MenuItemConstructorOptions[] = name === 'application' ? applicationItems() : [
         edit(messages.undo, 'Z'), edit(messages.redo, 'Y'), { type: 'separator' },
         edit(messages.cut, 'X'), edit(messages.copy, 'C'), edit(messages.paste, 'V'),
         edit(messages.delete, 'Delete', false), { type: 'separator' }, edit(messages.selectAll, 'A'),
       ]
-      const zoom = window.webContents.getZoomFactor()
+      const zoom = contents.getZoomFactor()
       return new Promise<void>(resolve => { Menu.buildFromTemplate(items).popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom), callback: resolve }) })
     })
   }
-  const fullscreen = (): void => { if (!window.isDestroyed()) window.webContents.send(fullscreenChannel, window.isFullScreen()) }
+  const fullscreen = (): void => { if (!window.isDestroyed()) contents.send(fullscreenChannel, window.isFullScreen()) }
   window.on('enter-full-screen', fullscreen)
   window.on('leave-full-screen', fullscreen)
-  window.webContents.on('did-finish-load', fullscreen)
+  contents.on('did-finish-load', fullscreen)
   if (process.platform === 'darwin') {
     const backdrop = (): void => {
       if (window.isDestroyed()) return
@@ -123,7 +124,8 @@ export function installWindowChrome(window: BrowserWindow, origin: string, messa
     window.on('show', backdrop)
   }
   window.once('closed', () => {
-    window.webContents.off('before-input-event', settingsShortcut)
+    contents.off('before-input-event', settingsShortcut)
+    contents.off('did-finish-load', fullscreen)
     ipcMain.removeListener(contextMenuChannel, contextMenu)
     ipcMain.removeListener('companion:avatar-host', initialHost)
     if (process.platform === 'win32') { ipcMain.removeListener(appearanceChannel, appearance); ipcMain.removeHandler(menuChannel) }

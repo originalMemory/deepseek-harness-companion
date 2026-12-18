@@ -49,8 +49,11 @@ it.each(['meta', 'control'] as const)('opens unified settings on %s+comma and re
   window.webContents.emit('before-input-event', event, { type: 'keyDown', key: ',', [modifier]: true, isAutoRepeat: true })
   window.webContents.emit('before-input-event', event, { type: 'keyDown', key: ',', [modifier]: true, alt: true })
   expect(settings).toHaveBeenCalledOnce()
+  const contents = window.webContents
+  Object.defineProperty(window, 'webContents', { get() { throw new TypeError('Object has been destroyed') } })
   window.emit('closed')
-  expect(window.webContents.listenerCount('before-input-event')).toBe(0)
+  expect(contents.listenerCount('before-input-event')).toBe(0)
+  expect(ipcMain.listenerCount('companion:avatar-host')).toBe(0)
 })
 
 it('uses the official native caption geometry and rejects unowned frames before opening menus', async () => {
