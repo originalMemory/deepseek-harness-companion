@@ -66,7 +66,7 @@ try {
         snapshot:()=>({server:${JSON.stringify(origin)},version:'fixture',preferences:{readAloud:false,voice:'server'},wallpaper:wallpaper.snapshot(),pet:{enabled:false,scale:1}}),
         wallpaper:(value,next)=>wallpaper.update(value,next),preferences(){},pet(){return true},resetPetPosition(){},stopReading(){},changeServer(){},
       },companionMessages('zh-CN'),'wallpaper');
-      const wait=async(expression)=>{for(let n=0;n<200;n++){if(await win.webContents.executeJavaScript(expression))return;await new Promise(resolve=>setTimeout(resolve,25))}throw new Error('Timed out: '+expression+' errors: '+JSON.stringify(errors))};
+      const wait=async(expression,contents=win.webContents)=>{for(let n=0;n<200;n++){if(await contents.executeJavaScript(expression))return;await new Promise(resolve=>setTimeout(resolve,25))}throw new Error('Timed out: '+expression+' errors: '+JSON.stringify(errors))};
       const image='document.querySelector("[data-companion-wallpaper-layer] img:last-child")';
       try {
         await win.loadURL(${JSON.stringify(origin)});
@@ -163,6 +163,24 @@ try {
         open();settings=await waitSettings();
         assert.deepEqual(settings.getNormalBounds(),forcedLayout);
         assert.equal(await readFile(join(app.getPath('userData'),'window-state.json'),'utf8'),mainLayout);
+        const hidden=new BrowserWindow({show:false,paintWhenInitiallyHidden:false,webPreferences:{preload:${JSON.stringify(join(lib, 'preload.cjs'))}}});
+        const contents=hidden.webContents;
+        await hidden.loadURL(${JSON.stringify(origin)});
+        assert.equal(await contents.executeJavaScript('document.hidden'),true);
+        contents.debugger.attach();
+        const rotate=async()=>{
+          for(let i=0;i<10;i++){
+            const source=i%2===0?first:second;
+            contents.send('companion:wallpaper',{image:source,transitionMs:900,dim:0,whiten:0,blur:0});
+            await wait(image+'?.src==='+JSON.stringify(source),contents);
+          }
+          await contents.debugger.sendCommand('HeapProfiler.collectGarbage');
+          return contents.debugger.sendCommand('Memory.getDOMCounters');
+        };
+        const baseline=await rotate();
+        const rotated=await rotate();
+        assert.ok(rotated.nodes<=baseline.nodes,'Hidden rotation retained DOM nodes: '+baseline.nodes+' -> '+rotated.nodes);
+        hidden.destroy();
         await writeFile(${JSON.stringify(result)},JSON.stringify({ok:true,center}));
       }finally{app.quit()}
     }).catch(error=>{console.error(error);app.exit(1)});
@@ -179,7 +197,7 @@ try {
     child.once('close', code => { clearTimeout(timeout); code === 0 ? resolve() : reject(new Error(output)) })
   })
   assert.equal(JSON.parse(await readFile(result, 'utf8')).ok, true)
-  console.log('PASS: local configuration dialog, native folder selection, visible image compositing, next image without repeats, reload restoration, decorative drag exclusion, disabling restores original background, persisted settings, rejected empty/corrupt images preserve old preferences and background, Enter saves, settings layout restoration after closing and native destruction, independent main-window layout, no server polling.')
+  console.log('PASS: local configuration dialog, native folder selection, visible image compositing, next image without repeats, bounded hidden-window DOM after garbage collection, reload restoration, decorative drag exclusion, disabling restores original background, persisted settings, rejected empty/corrupt images preserve old preferences and background, Enter saves, settings layout restoration after closing and native destruction, independent main-window layout, no server polling.')
 } finally {
   if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
     const closed = new Promise(resolve => child.once('close', resolve)); child.kill(); await closed

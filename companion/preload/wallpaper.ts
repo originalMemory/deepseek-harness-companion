@@ -83,8 +83,9 @@ export function installWallpaperPresentation(): void {
     if (previous !== undefined) {
       previous.style.transitionDuration = `${value.transitionMs}ms`
       previous.style.opacity = '0'
-      image.addEventListener('transitionend', () => previous.remove(), { once: true })
+      // Hidden windows can skip transitionend. Never let the new image retain its predecessor.
       if (value.transitionMs === 0) previous.remove()
+      else previous.addEventListener('transitionend', () => previous.remove(), { once: true })
     }
   }
   const listener = (event: Electron.IpcRendererEvent, value: Parameters<typeof update>[1]): void => { void update(event, value) }
